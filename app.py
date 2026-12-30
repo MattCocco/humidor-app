@@ -242,7 +242,7 @@ If the query is vague, return your best guess and set confidence to Low or Mediu
                     with col2:
                         wrapper  = st.selectbox("Wrapper",  WRAPPERS,  index=WRAPPERS.index(r.get("wrapper", WRAPPERS[0])) if r.get("wrapper") in WRAPPERS else 0)
                         strength = st.selectbox("Strength", STRENGTHS, index=STRENGTHS.index(r.get("strength", STRENGTHS[0])) if r.get("strength") in STRENGTHS else 0)
-                        price    = st.number_input("Price per bottle ($)", min_value=0.0, step=0.50)
+                        price    = st.number_input("Price per stick ($)", min_value=0.0, step=0.50)
 
                     purchase_date = st.date_input("Purchase date", value=date.today())
                     notes = st.text_area("Tasting notes", value=r.get("description", ""), placeholder="Flavors, aroma, construction…")
