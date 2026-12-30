@@ -133,7 +133,7 @@ def get_pairing(cigar, spirit):
     client = anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_API_KEY"])
     prompt = f"""I'm pairing a cigar with a spirit. Tell me how well they go together and why.
 
-Cigar: {cigar['brand']} {cigar['name']} ({cigar['vitola']}, {cigar['wrapper']} wrapper, {cigar['origin']}, {cigar['strength']} strength)
+Cigar: {cigar['brand']} {cigar['name']} ({cigar.get('vitola') or 'unknown vitola'}, {cigar.get('wrapper') or 'unknown'} wrapper, {cigar.get('origin') or 'unknown origin'}, {cigar.get('strength') or 'unknown'} strength)
 Spirit: {spirit['brand']} {spirit['name']} ({spirit['category']}, {spirit.get('region','')}, {spirit.get('age','')})
 
 Please give:
@@ -265,6 +265,56 @@ If the query is vague, return your best guess and set confidence to Low or Mediu
                         st.success(f"Added {st.session_state.lookup_brand} {st.session_state.lookup_name}!")
                         st.rerun()
 
+            # ── Custom cigar (house rolls, local shops, anything search can't find) ──
+            st.divider()
+            if st.toggle("Can't find it? Add a custom cigar", key="custom_cigar_toggle"):
+                st.caption("For house rolls or anything the search doesn't know. Only the name and maker are required.")
+                with st.form("add_custom_cigar", clear_on_submit=True):
+                    c_name  = st.text_input("Cigar name *", placeholder="e.g. House Robusto", key="c_name")
+                    c_brand = st.text_input("Maker / shop *", placeholder="e.g. Deco Drive Cigars", key="c_brand")
+                    c_where = st.text_input("Where you got it", placeholder="e.g. South Beach, Miami", key="c_where")
+                    col1, col2 = st.columns(2)
+                    with col1:
+                        c_vitola   = st.selectbox("Vitola",   ["Unknown"] + VITOLAS, key="c_vitola")
+                        c_origin   = st.selectbox("Origin",   ["Unknown"] + ORIGINS, key="c_origin")
+                        c_qty      = st.number_input("Qty in humidor", min_value=0, value=1, key="c_qty")
+                    with col2:
+                        c_wrapper  = st.selectbox("Wrapper",  ["Unknown"] + WRAPPERS, key="c_wrapper")
+                        c_strength = st.selectbox("Strength", ["Unknown"] + STRENGTHS, key="c_strength")
+                        c_price    = st.number_input("Price per stick ($)", min_value=0.0, step=0.50, key="c_price")
+                    c_date  = st.date_input("Purchase date", value=date.today(), key="c_date")
+                    c_notes = st.text_area("Tasting notes", placeholder="Hand-rolled in store, flavors, draw…", key="c_notes")
+
+                    c_submitted = st.form_submit_button("Save Custom Cigar", type="primary")
+                    if c_submitted:
+                        if not c_name.strip() or not c_brand.strip():
+                            st.error("Please fill in at least the cigar name and the maker / shop.")
+                        else:
+                            existing = load_cigars()
+                            dup = any(
+                                (c.get("brand") or "").strip().lower() == c_brand.strip().lower()
+                                and (c.get("name") or "").strip().lower() == c_name.strip().lower()
+                                for c in existing
+                            )
+                            if dup:
+                                st.warning(f"{c_brand} {c_name} is already in your humidor, so it wasn't added again.")
+                            else:
+                                unknown = lambda v: None if v == "Unknown" else v
+                                add_cigar({
+                                    "brand": c_brand.strip(), "name": c_name.strip(),
+                                    "vitola": unknown(c_vitola), "wrapper": unknown(c_wrapper),
+                                    "origin": unknown(c_origin), "strength": unknown(c_strength),
+                                    "qty": int(c_qty), "price": float(c_price),
+                                    "notes": c_notes, "comments": "",
+                                    "purchase_date": str(c_date),
+                                    "smoked": False, "rating": 0.0,
+                                    "smoked_date": "", "favorite": False,
+                                    "is_custom": True,
+                                    "purchase_location": c_where.strip() or None,
+                                })
+                                st.success(f"Added custom cigar {c_brand} {c_name}!")
+                                st.rerun()
+
     st.divider()
 
     filter_opt = st.radio("Show", ["In Humidor", "Smoked", "Favorites", "All"], horizontal=True, key="cigar_filter")
@@ -281,7 +331,7 @@ If the query is vague, return your best guess and set confidence to Low or Mediu
     if search:
         search_terms = search.lower().split()
         def match_score(cigar):
-            haystack = f"{cigar['brand']} {cigar['name']} {cigar['vitola']} {cigar['origin']} {cigar['wrapper']} {cigar['strength']}".lower()
+            haystack = " ".join(str(cigar.get(k) or "") for k in ("brand", "name", "vitola", "origin", "wrapper", "strength", "purchase_location")).lower()
             return sum(1 for term in search_terms if term in haystack)
         scored = [(c, match_score(c)) for c in cigars]
         scored = [(c, s) for c, s in scored if s > 0]
@@ -318,7 +368,11 @@ If the query is vague, return your best guess and set confidence to Low or Mediu
 
                 with col2:
                     st.markdown(f"**{cigar['brand']} {cigar['name']}**")
-                    st.caption(f"{cigar['vitola']} · {cigar['origin']} · {cigar['wrapper']} · {cigar['strength']}")
+                    details = [cigar.get(k) for k in ("vitola", "origin", "wrapper", "strength") if cigar.get(k)]
+                    if cigar.get("is_custom"):
+                        details.insert(0, "🏷️ Custom")
+                    if details:
+                        st.caption(" · ".join(details))
                     if cigar["smoked"] and cigar.get("rating"):
                         st.caption(f"{format_rating(cigar['rating'])} · Smoked {cigar['smoked_date']}")
 
@@ -339,6 +393,8 @@ If the query is vague, return your best guess and set confidence to Low or Mediu
                         st.caption(f"Price: ${cigar['price']:.2f}/stick")
                     if cigar.get("purchase_date"):
                         st.caption(f"Purchased: {cigar['purchase_date']}")
+                    if cigar.get("purchase_location"):
+                        st.caption(f"Bought at: {cigar['purchase_location']}")
                     if cigar.get("qty") is not None:
                         st.caption(f"In humidor: {cigar['qty']}")
 
@@ -636,7 +692,7 @@ with tab3:
                     with col1:
                         fav = "❤️ " if cigar.get("favorite") else ""
                         st.markdown(f"{fav}**{cigar['brand']} {cigar['name']}**")
-                        st.caption(f"{cigar['vitola']} · {cigar['origin']} · {cigar['strength']}")
+                        st.caption(" · ".join(cigar.get(k) for k in ("vitola", "origin", "strength") if cigar.get(k)) or "Custom cigar")
                         if cigar.get("notes"):
                             st.write(cigar["notes"])
                         if cigar.get("comments"):
@@ -700,7 +756,7 @@ with tab4:
         else:
             col1, col2 = st.columns(2)
             with col1:
-                cigar_options = {f"{c['brand']} {c['name']} ({c['vitola']})": c for c in all_cigars}
+                cigar_options = {f"{c['brand']} {c['name']} ({c.get('vitola') or 'custom'})": c for c in all_cigars}
                 selected_cigar_key = st.selectbox("Choose a cigar", list(cigar_options.keys()))
                 selected_cigar = cigar_options[selected_cigar_key]
             with col2:
@@ -715,7 +771,7 @@ with tab4:
                             client = anthropic.Anthropic(api_key=st.secrets["ANTHROPIC_API_KEY"])
                             prompt = f"""I'm pairing a cigar with a spirit. Tell me how well they go together.
 
-Cigar: {selected_cigar['brand']} {selected_cigar['name']} ({selected_cigar['vitola']}, {selected_cigar['wrapper']} wrapper, {selected_cigar['origin']}, {selected_cigar['strength']} strength)
+Cigar: {selected_cigar['brand']} {selected_cigar['name']} ({selected_cigar.get('vitola') or 'unknown vitola'}, {selected_cigar.get('wrapper') or 'unknown'} wrapper, {selected_cigar.get('origin') or 'unknown origin'}, {selected_cigar.get('strength') or 'unknown'} strength)
 Spirit: {spirit_query}
 
 Please give:
